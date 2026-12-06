@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
-import { handle, toMenu, toSale } from '@/lib/api-server';
+import { authed, toMenu, toSale } from '@/lib/api-server';
 import { getUnitCost } from '@/lib/calculator';
 import { ValidationError, parseDate, parseOrderInput } from '@/lib/validate';
 
 // GET /api/sales?date=YYYY-MM-DD  or  ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive)
 export function GET(request: NextRequest) {
-  return handle(async () => {
+  return authed(request, async () => {
     const q = request.nextUrl.searchParams;
     const date = q.get('date');
     const from = date ?? q.get('from');
@@ -23,7 +23,7 @@ export function GET(request: NextRequest) {
 // POST one order: { date, channel, items: [{ menuId, qty, unitPrice }] }
 // menuName and unitCost come from the stored menu, not from the client.
 export function POST(request: Request) {
-  return handle(async () => {
+  return authed(request, async () => {
     const order = parseOrderInput(await request.json());
     const menuIds = [...new Set(order.items.map(i => i.menuId))];
     const menus = new Map(

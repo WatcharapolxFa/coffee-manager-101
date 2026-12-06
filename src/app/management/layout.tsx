@@ -1,6 +1,11 @@
+import { redirect } from 'next/navigation';
 import { AppHeader, TabBar } from '@/components/AppNav';
+import { LOGIN_PATH } from '@/lib/config';
+import { getSession } from '@/lib/session';
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  // The proxy only checks the cookie's signature; this confirms the session still exists.
+  if (!(await getSession())) redirect(LOGIN_PATH);
   return (
     <>
       <AppHeader />

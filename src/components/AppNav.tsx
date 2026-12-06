@@ -3,19 +3,19 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { api } from '@/lib/api';
+import { LOGIN_PATH } from '@/lib/config';
 
+// Only pages that exist. Menus/overhead/purchases come back here when their pages are built
+// (their APIs are ready); on/off and Best seller already live in บันทึกขาย's เปิด-ปิดเมนู mode.
 const TABS = [
-  { href: '/management',           icon: '📊', label: 'ภาพรวม' },
-  { href: '/management/sales',     icon: '📝', label: 'บันทึกขาย' },
-  { href: '/management/menus',     icon: '☕', label: 'เมนู' },
-  { href: '/management/overhead',  icon: '💰', label: 'ต้นทุนแฝง' },
-  { href: '/management/purchases', icon: '🛒', label: 'ซื้อวัตถุดิบ' },
+  { href: '/management',       icon: '📊', label: 'ภาพรวม' },
+  { href: '/management/sales', icon: '📝', label: 'บันทึกขาย' },
 ];
 
 export function AppHeader() {
   async function logout() {
     await api.auth.logout();
-    window.location.href = '/login';
+    window.location.href = LOGIN_PATH;
   }
   return (
     <header className="sticky top-0 z-50 border-b border-line-soft bg-bg/95 backdrop-blur">

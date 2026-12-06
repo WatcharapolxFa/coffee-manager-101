@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 
 export default function LoginPage() {
+  const router = useRouter();
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -14,9 +16,11 @@ export default function LoginPage() {
     setError('');
     try {
       await api.auth.login(password);
-      window.location.href = '/management';
-    } catch {
-      setError('รหัสผ่านไม่ถูกต้อง');
+      router.replace('/management');   // replace: Back shouldn't return to the login form
+    } catch (err) {
+      setError((err as Error).message === 'too many attempts'
+        ? 'ใส่รหัสผิดหลายครั้งเกินไป ลองใหม่ในอีก 15 นาที'
+        : 'รหัสผ่านไม่ถูกต้อง');
       setBusy(false);
     }
   }

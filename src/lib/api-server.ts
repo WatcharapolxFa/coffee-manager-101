@@ -4,6 +4,8 @@ import { Prisma } from '@/generated/prisma/client';
 import type { Menu as MenuRow, Sale as SaleRow, Purchase as PurchaseRow } from '@/generated/prisma/client';
 import type { Channel, HiddenCost, Ingredient, Menu, MenuInput, Purchase, Sale } from './types';
 import { ValidationError } from './validate';
+import { isSameOrigin } from './auth';
+import { getSession } from './session';
 
 // Wraps a route handler body: ValidationError / bad JSON → 400, anything else → 500.
 export async function handle(fn: () => Promise<Response>): Promise<Response> {
@@ -16,6 +18,16 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
     console.error(err);
     return NextResponse.json({ error: 'server error' }, { status: 500 });
   }
+}
+
+// handle() for the back-office API: cross-site requests → 403, no live session → 401.
+// The proxy already checked the cookie; this is the check that hits the Session table.
+export function authed(request: Request, fn: () => Promise<Response>): Promise<Response> {
+  return handle(async () => {
+    if (!isSameOrigin(request)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    if (!(await getSession())) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    return fn();
+  });
 }
 
 export function notFound(): Response {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useEffectEvent, useState } from 'react';
+import { LOGIN_PATH } from './config';
 import type { Channel, Menu, MenuInput, OverheadItem, Purchase, Sale } from './types';
 
 // Browser-side client for the route handlers in src/app/api.
@@ -10,8 +11,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
   });
-  if (res.status === 401) {
-    window.location.href = '/login';
+  // A wrong password on the login page is a 401 too — let the login form show it instead of reloading.
+  if (res.status === 401 && path !== '/api/auth/login') {
+    window.location.href = LOGIN_PATH;
     throw new Error('unauthorized');
   }
   if (!res.ok) {
@@ -28,6 +30,8 @@ export const api = {
     list:   ()                                     => request<Menu[]>('/api/menus'),
     create: (m: Omit<MenuInput, 'id'>)             => request<Menu>('/api/menus', json('POST', m)),
     update: (id: string, m: Omit<MenuInput, 'id'>) => request<Menu>(`/api/menus/${id}`, json('PUT', m)),
+    setFlags: (id: string, flags: { visible?: boolean; featured?: boolean }) =>
+      request<Menu>(`/api/menus/${id}`, json('PATCH', flags)),
     remove: (id: string)                           => request<void>(`/api/menus/${id}`, { method: 'DELETE' }),
     loadSeed: ()                                   => request<Menu[]>('/api/menus/seed', { method: 'POST' }),
   },

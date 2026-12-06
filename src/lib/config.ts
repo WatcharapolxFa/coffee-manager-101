@@ -13,6 +13,9 @@ export const DEFAULTS = {
   company2GP: 1.25,
 };
 
+// The back-office login page. Not linked from the storefront.
+export const LOGIN_PATH = '/memee';
+
 export const CHANNELS: Record<string, ChannelConfig> = {
   instore:   { label: 'หน้าร้าน', logo: null },
   delivery1: { label: 'Grab',     logo: '/assets/grab-logo.svg' },

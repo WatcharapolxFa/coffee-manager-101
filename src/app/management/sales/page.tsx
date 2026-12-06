@@ -4,72 +4,85 @@ import { useState } from 'react';
 import { ChannelBadge, ChannelLogo, Empty, LoadState } from '@/components/ui';
 import { api, useLoad } from '@/lib/api';
 import { getUnitPrice } from '@/lib/calculator';
+import { MENU_CATEGORIES } from '@/lib/config';
 import type { Channel, Menu } from '@/lib/types';
-import { menuIcon, thb, todayStr } from '@/lib/utils';
+import { thb, todayStr } from '@/lib/utils';
 
-interface CartItem { qty: number; price: number }
+// POS-style order entry: tap a drink to add it, tap บันทึก to save — two taps for a usual order.
+// The "เปิด-ปิดเมนู" mode switches drinks on/off the customer menu and in/out of Best seller
+// (Menu.visible / Menu.featured), which /menu reads on every visit.
 
-const CHANNEL_BUTTONS: Channel[] = ['instore', 'delivery1', 'delivery2'];
+const CHANNELS: Channel[] = ['instore', 'delivery1', 'delivery2'];
+const BEST = 'best';
+const ALL = 'all';
+const FILTERS = [
+  { id: BEST, label: 'Best seller' },
+  ...MENU_CATEGORIES.map(c => ({ id: c.name, label: c.title })),
+  { id: ALL, label: 'ทั้งหมด' },
+];
+
+type Mode = 'sell' | 'manage';
 
 export default function SalesPage() {
   const [date, setDate] = useState(todayStr);
   const [channel, setChannel] = useState<Channel>('instore');
-  const [cart, setCart] = useState<Record<string, CartItem>>({});
+  const [mode, setMode] = useState<Mode>('sell');
+  const [filter, setFilter] = useState(BEST);
+  const [cart, setCart] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [toggleError, setToggleError] = useState('');
 
   const menus = useLoad('menus', api.menus.list);
   const sales = useLoad(date, () => api.sales.byDate(date));
+  const manage = mode === 'manage';
 
-  function changeDate(value: string) {
-    setDate(value || todayStr());
-    setCart({});
+  const priceOf = (m: Menu) => Math.ceil(getUnitPrice(m, channel));
+
+  function add(m: Menu) {
+    setSaved(false);
+    setCart(c => ({ ...c, [m.id]: (c[m.id] ?? 0) + 1 }));
   }
 
-  function tap(menu: Menu) {
-    setCart(c => ({
-      ...c,
-      [menu.id]: {
-        qty: (c[menu.id]?.qty ?? 0) + 1,
-        price: c[menu.id]?.price ?? Math.ceil(getUnitPrice(menu, channel)),
-      },
-    }));
-  }
-
-  function changeQty(id: string, delta: number) {
+  function minus(id: string) {
     setCart(c => {
       const next = { ...c };
-      const qty = (next[id]?.qty ?? 0) + delta;
-      if (qty <= 0) delete next[id];
-      else next[id] = { ...next[id], qty };
+      if ((next[id] ?? 0) <= 1) delete next[id];
+      else next[id] -= 1;
       return next;
     });
   }
 
-  function changePrice(id: string, raw: string) {
-    const price = Math.max(0, Math.ceil(parseFloat(raw) || 0));
-    setCart(c => ({ ...c, [id]: { ...c[id], price } }));
-  }
-
-  function remove(id: string) {
-    setCart(c => {
-      const next = { ...c };
-      delete next[id];
-      return next;
+  async function save() {
+    const items = Object.entries(cart).flatMap(([menuId, qty]) => {
+      const m = menuById.get(menuId);
+      return m ? [{ menuId, qty, unitPrice: priceOf(m) }] : [];
     });
-  }
-
-  async function confirmOrder() {
-    const items = Object.entries(cart).map(([menuId, it]) => ({ menuId, qty: it.qty, unitPrice: it.price }));
-    if (!items.length) return;
+    if (!items.length || saving) return;
     setSaving(true);
     try {
       await api.sales.createOrder({ date, channel, items });
       setCart({});
+      setSaved(true);
       sales.reload();
     } catch (err) {
       alert('บันทึกไม่สำเร็จ: ' + (err as Error).message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Optimistic: flip it on screen first, put it back if the server says no.
+  async function setFlag(m: Menu, flags: { visible?: boolean; featured?: boolean }) {
+    if (!menus.data) return;
+    const before = menus.data;
+    setToggleError('');
+    menus.setData(before.map(x => (x.id === m.id ? { ...x, ...flags } : x)));
+    try {
+      await api.menus.setFlags(m.id, flags);
+    } catch (err) {
+      menus.setData(before);
+      setToggleError(`เปลี่ยน ${m.name} ไม่สำเร็จ: ${(err as Error).message}`);
     }
   }
 
@@ -79,21 +92,36 @@ export default function SalesPage() {
     sales.reload();
   }
 
-  const menuById = new Map((menus.data ?? []).map(m => [m.id, m]));
+  const all = menus.data ?? [];
+  const menuById = new Map(all.map(m => [m.id, m]));
+  const shown = all
+    .filter(m => filter === ALL || (filter === BEST ? m.featured : m.category === filter))
+    .filter(m => manage || m.visible);
   const cartEntries = Object.entries(cart).filter(([id]) => menuById.has(id));
-  const cartTotal = cartEntries.reduce((acc, [, it]) => acc + it.price * it.qty, 0);
-  const dayTotal = (sales.data ?? []).reduce((acc, s) => acc + s.revenue, 0);
+  const cups = cartEntries.reduce((a, [, q]) => a + q, 0);
+  const total = cartEntries.reduce((a, [id, q]) => a + priceOf(menuById.get(id)!) * q, 0);
+  const dayTotal = (sales.data ?? []).reduce((a, s) => a + s.revenue, 0);
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <input type="date" className="input w-auto" value={date} onChange={e => changeDate(e.target.value)} />
-        <div className="flex gap-1 rounded-2xl bg-surface p-1 shadow-soft">
-          {CHANNEL_BUTTONS.map(ch => (
+      {/* date + channel */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="sale-date">วันที่</label>
+        <input
+          id="sale-date"
+          type="date"
+          className="input w-auto"
+          value={date}
+          onChange={e => setDate(e.target.value || todayStr())}
+        />
+        <div role="group" aria-label="ช่องทาง" className="flex min-w-[260px] flex-1 gap-1 rounded-2xl bg-surface p-1 shadow-soft whitespace-nowrap">
+          {CHANNELS.map(ch => (
             <button
               key={ch}
+              type="button"
+              aria-pressed={channel === ch}
               onClick={() => setChannel(ch)}
-              className={`rounded-xl px-3 py-1.5 text-sm cursor-pointer ${channel === ch ? 'bg-accent-soft ring-1 ring-accent' : ''}`}
+              className={`min-h-10 flex-1 rounded-xl px-2 text-sm cursor-pointer ${channel === ch ? 'bg-accent-soft ring-1 ring-accent' : ''}`}
             >
               <ChannelLogo channel={ch} className="h-5" />
             </button>
@@ -101,70 +129,101 @@ export default function SalesPage() {
         </div>
       </div>
 
-      {!menus.data ? <LoadState error={menus.error} /> : menus.data.length === 0 ? (
-        <Empty icon="☕">ยังไม่มีเมนู กรุณาเพิ่มเมนูก่อน</Empty>
+      {/* mode */}
+      <div role="group" aria-label="โหมด" className="mb-3 grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1 shadow-soft">
+        {([['sell', 'ขาย'], ['manage', 'เปิด-ปิดเมนู']] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={mode === id}
+            onClick={() => setMode(id)}
+            className={`min-h-10 rounded-xl text-sm font-semibold cursor-pointer ${mode === id ? 'bg-ink text-white' : 'text-ink-soft'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* category filter */}
+      <nav aria-label="หมวด" className="-mx-4 mb-3 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {FILTERS.map(f => (
+          <button
+            key={f.id}
+            type="button"
+            aria-pressed={filter === f.id}
+            onClick={() => setFilter(f.id)}
+            className={`min-h-9 shrink-0 rounded-full border px-3.5 text-sm font-medium cursor-pointer ${
+              filter === f.id ? 'border-accent bg-accent-soft text-accent-700' : 'border-line bg-surface text-ink'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </nav>
+
+      {manage && (
+        <p className="mb-3 rounded-xl bg-success-soft px-3 py-2 text-[13px] text-success">
+          แตะการ์ด = เปิด/ปิดขาย (หายจากหน้าเมนูลูกค้าทันที) · แตะดาว = ใส่/เอาออกจาก Best seller
+        </p>
+      )}
+      {toggleError && <p className="mb-3 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">{toggleError}</p>}
+
+      {/* menu grid */}
+      {!menus.data ? <LoadState error={menus.error} /> : shown.length === 0 ? (
+        <Empty>{filter === BEST ? 'ยังไม่มีเมนูใน Best seller · ไปที่ เปิด-ปิดเมนู แล้วแตะดาว' : 'ไม่มีเมนูในหมวดนี้'}</Empty>
       ) : (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {menus.data.map((m, i) => {
-            const qty = cart[m.id]?.qty ?? 0;
+        <div className="grid grid-cols-3 gap-2">
+          {shown.map(m => {
+            const qty = cart[m.id] ?? 0;
+            const picked = !manage && qty > 0;
+            const off = manage && !m.visible;
             return (
-              <button
-                key={m.id}
-                onClick={() => tap(m)}
-                className={`relative select-none rounded-2xl border-[1.5px] px-3 pt-4 pb-3.5 text-center shadow-soft transition active:scale-95 cursor-pointer ${qty > 0 ? 'border-accent bg-accent-soft' : 'border-line-soft bg-surface'}`}
-              >
-                {qty > 0 && <span className="absolute top-2 right-2 grid size-6 place-items-center rounded-full bg-accent text-xs font-bold text-white">{qty}</span>}
-                <span className="text-3xl">{menuIcon(m.name, i)}</span>
-                <div className="mt-1.5 text-sm leading-tight font-medium">{m.name}</div>
-                <div className="num mt-1 text-sm text-accent">{thb(getUnitPrice(m, channel))}</div>
-              </button>
+              <div key={m.id} className="relative">
+                <button
+                  type="button"
+                  onClick={() => (manage ? setFlag(m, { visible: !m.visible }) : add(m))}
+                  aria-label={manage ? `${m.visible ? 'ปิดขาย' : 'เปิดขาย'} ${m.name}` : `เพิ่ม ${m.name}`}
+                  className={`flex min-h-[84px] w-full select-none flex-col items-center justify-center gap-1 rounded-2xl border-[1.5px] px-1.5 pt-3 pb-2 text-center shadow-soft transition active:scale-95 cursor-pointer ${
+                    picked ? 'border-accent bg-accent-soft' : off ? 'border-line bg-surface-3 opacity-60' : 'border-line-soft bg-surface'
+                  }`}
+                >
+                  <span className="text-[13px] font-semibold leading-tight">{m.name}</span>
+                  {manage
+                    ? <span className={`text-xs font-semibold ${m.visible ? 'text-success' : 'text-danger'}`}>{m.visible ? 'เปิดขาย' : 'ปิดขาย'}</span>
+                    : <span className="num text-[13px] text-accent">{priceOf(m)}.-</span>}
+                </button>
+                {picked && (
+                  <span aria-hidden="true" className="absolute -top-1.5 -right-1 grid h-[22px] min-w-[22px] place-items-center rounded-full bg-accent px-1.5 text-xs font-bold text-white">
+                    {qty}
+                  </span>
+                )}
+                {manage && (
+                  <button
+                    type="button"
+                    onClick={() => setFlag(m, { featured: !m.featured })}
+                    aria-label={m.featured ? `เอา ${m.name} ออกจาก Best seller` : `ใส่ ${m.name} ใน Best seller`}
+                    aria-pressed={m.featured}
+                    className="absolute top-0.5 left-0.5 grid size-9 place-items-center rounded-xl cursor-pointer"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        d="M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.9 6.4 20l1.3-6.2L3 9.5l6.3-.7z"
+                        fill={m.featured ? '#F2C94C' : 'transparent'}
+                        stroke="#C9A05A"
+                        strokeWidth="1.5"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
       )}
 
-      {cartEntries.length > 0 && (
-        <div className="mt-4 overflow-hidden rounded-[28px] bg-ink text-bg shadow-[0_12px_30px_rgba(42,24,16,.22)]">
-          <div className="flex items-center justify-between px-5 pt-4 pb-2">
-            <span className="font-semibold">🛒 ออเดอร์</span>
-            <button className="btn-danger btn-sm" onClick={() => setCart({})}>ล้าง</button>
-          </div>
-          <div className="divide-y divide-white/10 px-5">
-            {cartEntries.map(([id, it]) => (
-              <div key={id} className="flex items-center gap-2 py-2.5">
-                <div className="min-w-0 flex-1 truncate text-sm">{menuById.get(id)!.name}</div>
-                <div className="flex items-center gap-1.5">
-                  <button className="grid size-7 place-items-center rounded-lg bg-white/10 cursor-pointer" onClick={() => changeQty(id, -1)}>−</button>
-                  <span className="num w-5 text-center">{it.qty}</span>
-                  <button className="grid size-7 place-items-center rounded-lg bg-white/10 cursor-pointer" onClick={() => changeQty(id, 1)}>+</button>
-                </div>
-                <div className="flex w-20 flex-col items-end">
-                  <input
-                    type="number" min={0} step={1}
-                    className="num w-16 rounded-md bg-white/10 px-1.5 py-0.5 text-right text-sm outline-none"
-                    defaultValue={it.price}
-                    onBlur={e => changePrice(id, e.target.value)}
-                    aria-label="ราคาต่อแก้ว"
-                  />
-                  <span className="num mt-0.5 text-xs text-bg/60">{thb(it.price * it.qty)}</span>
-                </div>
-                <button className="px-1 text-bg/50 hover:text-white cursor-pointer" onClick={() => remove(id)} aria-label="ลบ">✕</button>
-              </div>
-            ))}
-          </div>
-          <div className="px-5 pt-3 pb-5">
-            <div className="flex items-baseline justify-between">
-              <span className="text-bg/70">รวม</span>
-              <span className="num text-[28px] font-medium text-white">{thb(cartTotal)}</span>
-            </div>
-            <button className="btn-primary mt-3 w-full py-3.5 text-base" onClick={confirmOrder} disabled={saving}>
-              {saving ? 'กำลังบันทึก…' : '✅ บันทึกออเดอร์'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="card mt-4">
+      {/* today's sales */}
+      <div className="card mt-5">
         <div className="mb-3 flex items-center justify-between">
           <span className="font-semibold">บันทึกวันนี้</span>
           <span className="num font-semibold text-accent">{thb(dayTotal)}</span>
@@ -190,6 +249,51 @@ export default function SalesPage() {
           </div>
         )}
       </div>
+
+      {/* order bar, above the tab bar */}
+      {!manage && (
+        <>
+          <div aria-hidden="true" className="h-36" />
+          <section
+            aria-label="ออเดอร์"
+            className="fixed inset-x-3 bottom-[calc(max(18px,env(safe-area-inset-bottom))+76px)] z-[90] mx-auto max-w-xl rounded-[22px] bg-ink px-3 py-2.5 text-bg shadow-[0_12px_30px_rgba(42,24,16,.28)]"
+          >
+            {cartEntries.length > 0 && (
+              <div className="mb-2 flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {cartEntries.map(([id, q]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => minus(id)}
+                    aria-label={`ลด ${menuById.get(id)!.name} หนึ่งแก้ว`}
+                    className="min-h-8 shrink-0 rounded-full bg-white/12 px-3 text-[13px] cursor-pointer"
+                  >
+                    {menuById.get(id)!.name} ×{q} <span className="opacity-60">−</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs text-bg/65">
+                  {saved ? 'บันทึกแล้ว · แตะเมนูเพื่อเริ่มออเดอร์ใหม่' : cups ? `${cups} แก้ว` : 'แตะเมนูเพื่อเพิ่ม'}
+                </div>
+                <div className="num text-2xl font-semibold text-white">{thb(total)}</div>
+              </div>
+              <button
+                type="button"
+                onClick={save}
+                disabled={!cups || saving}
+                className={`min-h-[52px] rounded-2xl px-6 text-base font-bold text-white cursor-pointer disabled:cursor-default ${
+                  saved && !cups ? 'bg-success' : cups ? 'bg-accent' : 'bg-ink-mute'
+                }`}
+              >
+                {saving ? 'กำลังบันทึก…' : saved && !cups ? 'บันทึกแล้ว ✓' : 'บันทึก'}
+              </button>
+            </div>
+          </section>
+        </>
+      )}
     </>
   );
 }

@@ -1,13 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { SESSION_COOKIE, getAuthEnv, verifySession } from '@/lib/auth';
+import { SESSION_COOKIE, getAuthEnv, readSessionToken } from '@/lib/auth';
+import { LOGIN_PATH } from '@/lib/config';
 
 // The storefront (/ and /menu) is public; the back office (/management) and the API need the login cookie.
+// This is only the fast, signature-only check: route handlers and the management layout
+// also look the session up in the database (src/lib/session.ts).
 function isStorefront(pathname: string): boolean {
   return pathname === '/' || pathname === '/menu' || pathname.startsWith('/menu/');
 }
 
 function isLogin(pathname: string): boolean {
-  return pathname === '/login' || pathname === '/api/auth/login';
+  return pathname === LOGIN_PATH || pathname === '/api/auth/login';
 }
 
 export function proxy(request: NextRequest) {
@@ -22,12 +25,17 @@ export function proxy(request: NextRequest) {
   if (isLogin(pathname)) return NextResponse.next();
   const { secret } = getAuthEnv();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
-  if (verifySession(token, secret)) return NextResponse.next();
+  if (readSessionToken(token, secret)) return NextResponse.next();
 
   if (pathname.startsWith('/api/')) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  return NextResponse.redirect(new URL('/login', request.url));
+  // Only the back office redirects to the login page; any other path answers 404,
+  // so guessing URLs doesn't reveal where the login page is.
+  if (pathname === '/management' || pathname.startsWith('/management/')) {
+    return NextResponse.redirect(new URL(LOGIN_PATH, request.url));
+  }
+  return new NextResponse('Not found', { status: 404 });
 }
 
 export const config = {

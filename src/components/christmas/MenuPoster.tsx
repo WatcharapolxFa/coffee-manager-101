@@ -10,7 +10,6 @@ import { DrinkCup } from './DrinkCup';
 // each drink standing on a gold-rimmed plate. Fonts come from app/menu/layout.tsx
 // (--font-display gold serif, --font-script, Thai serif body).
 
-const GOLD_TEXT = 'bg-gradient-to-b from-[#FFF0C8] via-[#E8C27A] to-[#B8873E] bg-clip-text text-transparent';
 // Gold text with a slow light sweep across it (see .anim-shimmer in app/menu/layout.tsx).
 const GOLD_SHIMMER = 'anim-shimmer bg-clip-text text-transparent';
 // Small helper for staggered animation timing.

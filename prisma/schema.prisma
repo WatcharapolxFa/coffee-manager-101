@@ -66,3 +66,19 @@ model OverheadItem {
 
   @@index([month])
 }
+
+// id is hashSessionId(<id in the cookie>), so a leaked row can't be replayed as a cookie.
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+// One row per login attempt, used to rate-limit by IP. Cleared on success; aged out after the window.
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  ip        String
+  createdAt DateTime @default(now())
+
+  @@index([ip, createdAt])
+}

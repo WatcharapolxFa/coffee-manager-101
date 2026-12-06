@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { prisma } from '@/lib/db';
-import { handle } from '@/lib/api-server';
+import { authed } from '@/lib/api-server';
 import { parseMonth, parseOverheadInput } from '@/lib/validate';
 
 // GET /api/overhead?month=YYYY-MM → [{ name, amount }]
 export function GET(request: NextRequest) {
-  return handle(async () => {
+  return authed(request, async () => {
     const month = parseMonth(request.nextUrl.searchParams.get('month'));
     const rows = await prisma.overheadItem.findMany({ where: { month }, orderBy: { position: 'asc' } });
     return NextResponse.json(rows.map(r => ({ name: r.name, amount: r.amount })));
@@ -14,7 +14,7 @@ export function GET(request: NextRequest) {
 
 // PUT { month, items } replaces the whole month.
 export function PUT(request: Request) {
-  return handle(async () => {
+  return authed(request, async () => {
     const { month, items } = parseOverheadInput(await request.json());
     await prisma.$transaction([
       prisma.overheadItem.deleteMany({ where: { month } }),

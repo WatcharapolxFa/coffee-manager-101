@@ -56,6 +56,19 @@ function parseHiddenCost(v: unknown, what: string): HiddenCost {
   return { name: str(o.name ?? '', `${what}.name`), amount: num(o.amount ?? 0, `${what}.amount`) };
 }
 
+// PATCH /api/menus/[id]: only the storefront switches, so a quick toggle never touches the recipe.
+export function parseMenuFlags(body: unknown): { visible?: boolean; featured?: boolean } {
+  const o = obj(body, 'body');
+  const flags: { visible?: boolean; featured?: boolean } = {};
+  for (const key of ['visible', 'featured'] as const) {
+    if (o[key] === undefined) continue;
+    if (typeof o[key] !== 'boolean') throw new ValidationError(`${key} must be true or false`);
+    flags[key] = o[key];
+  }
+  if (Object.keys(flags).length === 0) throw new ValidationError('send visible and/or featured');
+  return flags;
+}
+
 export function parseMenuInput(body: unknown): Omit<MenuInput, 'id'> {
   const o = obj(body, 'menu');
   const name = str(o.name, 'name');
