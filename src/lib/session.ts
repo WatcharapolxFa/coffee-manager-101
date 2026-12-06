@@ -7,8 +7,11 @@ import { LOGIN_WINDOW_MS, MAX_FAILED_LOGINS, SESSION_COOKIE, getAuthEnv, hashSes
 // The secure session check (the proxy only checks the cookie's signature).
 // Call it next to the data: in route handlers via authed(), and in server layouts.
 export const getSession = cache(async (): Promise<{ expiresAt: Date } | null> => {
-  const { secret } = getAuthEnv();
+  // Read the cookie first: it makes the caller render per request (never prerendered at build,
+  // when the auth env may not exist yet), and no cookie needs no secret.
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  const { secret } = getAuthEnv();
   const parsed = readSessionToken(token, secret);
   if (!parsed) return null;
   return prisma.session.findFirst({
